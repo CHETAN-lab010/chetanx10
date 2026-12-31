@@ -1,0 +1,307 @@
+import os
+import re
+import hashlib
+from datetime import datetime
+from PIL import Image, ImageStat, ExifTags
+
+# ==========================================
+# CHETANx010 META-X
+# Image Metadata Intelligence System
+# Developer: CHETANx010
+# Platform: Android / Pydroid 3
+# ==========================================
+
+R = "\033[91m"
+G = "\033[92m"
+Y = "\033[93m"
+B = "\033[94m"
+C = "\033[96m"
+M = "\033[95m"
+W = "\033[97m"
+X = "\033[0m"
+BOLD = "\033[1m"
+
+
+def clear():
+    os.system("cls" if os.name == "nt" else "clear")
+
+
+def banner():
+    print(f"""{R}{BOLD}
+   _____ _   _ _____ _____ _   _    _   _  _____
+  / ____| | | | ____|_   _| \ | |  | \ | |/ ____|
+ | |    | |_| |  _|   | | | |  \| |  |  \| | |  __
+ | |____|  _  | |___  | | | | |\  |  | |\  | | |_ |
+  \_____|_| |_|_____| |_| |_| \_|  |_| \_|\_____|
+{X}
+{C}================================================
+       CHETANx010 META-X
+       IMAGE METADATA INTELLIGENCE
+       DEVELOPER: CHETANx010
+================================================{X}
+""")
+
+
+def hashes(path):
+    md5 = hashlib.md5()
+    sha = hashlib.sha256()
+
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(65536), b""):
+            md5.update(block)
+            sha.update(block)
+
+    return md5.hexdigest().upper(), sha.hexdigest().upper()
+
+
+def get_exif(image):
+    data = {}
+
+    try:
+        exif = image.getexif()
+
+        for tag, value in exif.items():
+            name = ExifTags.TAGS.get(tag, str(tag))
+            data[name] = value
+
+        try:
+            gps = exif.get_ifd(34853)
+            decoded = {}
+
+            for tag, value in gps.items():
+                name = ExifTags.GPSTAGS.get(tag, str(tag))
+                decoded[name] = value
+
+            if decoded:
+                data["GPSInfo"] = decoded
+
+        except Exception:
+            pass
+
+    except Exception:
+        pass
+
+    return data
+
+
+def gps_degrees(values):
+    try:
+        return (
+            float(values[0]) +
+            float(values[1]) / 60 +
+            float(values[2]) / 3600
+        )
+    except Exception:
+        return None
+
+
+def get_location(data):
+    gps = data.get("GPSInfo", {})
+
+    lat_values = gps.get("GPSLatitude")
+    lon_values = gps.get("GPSLongitude")
+
+    if not lat_values or not lon_values:
+        return None
+
+    lat = gps_degrees(lat_values)
+    lon = gps_degrees(lon_values)
+
+    if lat is None or lon is None:
+        return None
+
+    if str(gps.get("GPSLatitudeRef", "N")) == "S":
+        lat = -lat
+
+    if str(gps.get("GPSLongitudeRef", "E")) == "W":
+        lon = -lon
+
+    return lat, lon
+
+
+def analyze(path):
+    if not os.path.isfile(path):
+        print(f"{R}[ERROR] File not found.{X}")
+        return
+
+    filename = os.path.basename(path)
+
+    try:
+        md5, sha256 = hashes(path)
+        size = os.path.getsize(path)
+
+        with Image.open(path) as img:
+            img.load()
+
+            width, height = img.size
+            pixels = width * height
+
+            ratio_gcd = __import__("math").gcd(width, height)
+            ratio = f"{width // ratio_gcd}:{height // ratio_gcd}"
+
+            if width > height:
+                orientation = "Landscape"
+            elif height > width:
+                orientation = "Portrait"
+            else:
+                orientation = "Square"
+
+            mode = img.mode
+
+            bit_depth = {
+                "1": "1-bit Monochrome",
+                "L": "8-bit Grayscale",
+                "P": "8-bit Palette",
+                "RGB": "24-bit RGB",
+                "RGBA": "32-bit RGBA",
+                "CMYK": "32-bit CMYK"
+            }.get(mode, mode)
+
+            stats = ImageStat.Stat(img.convert("RGB"))
+            means = stats.mean
+            stddev = stats.stddev
+
+            colors = ["Red", "Green", "Blue"]
+            dominant = colors[means.index(max(means))]
+
+            complexity = (
+                "High color variation"
+                if sum(stddev) / 3 > 50
+                else "Low color variation"
+            )
+
+            exif = get_exif(img)
+
+        filename_lower = filename.lower()
+
+        if "whatsapp" in filename_lower:
+            source = "Possible WhatsApp filename"
+        elif "instagram" in filename_lower:
+            source = "Possible Instagram filename"
+        elif "facebook" in filename_lower:
+            source = "Possible Facebook filename"
+        elif "screenshot" in filename_lower:
+            source = "Possible Screenshot"
+        else:
+            source = "Unknown / Unverified"
+
+        location = get_location(exif)
+
+        results = [
+            ("File Name", filename),
+            ("File Format", Image.open(path).format),
+            ("File Size", f"{size / 1024:.2f} KB"),
+            ("Resolution", f"{width} x {height}"),
+            ("Megapixels", round(pixels / 1000000, 2)),
+            ("Orientation", orientation),
+            ("Aspect Ratio", ratio),
+            ("Color Mode", mode),
+            ("Bit Depth", bit_depth),
+            ("Dominant Color", dominant),
+            ("Scene Complexity", complexity),
+            ("Source Guess", source),
+            ("Camera Brand", exif.get("Make", "Not embedded")),
+            ("Camera Model", exif.get("Model", "Not embedded")),
+            ("Date Taken", exif.get("DateTimeOriginal", "Unavailable")),
+            ("Timezone", exif.get("OffsetTimeOriginal", "Unavailable")),
+            ("Lens", exif.get("LensModel", "Unavailable")),
+            ("F-Number", exif.get("FNumber", "Unavailable")),
+            ("Focal Length", exif.get("FocalLength", "Unavailable")),
+            ("Flash", exif.get("Flash", "Unavailable")),
+            ("Orientation EXIF", exif.get("Orientation", "Unavailable")),
+            ("MD5", md5),
+            ("SHA256", sha256)
+        ]
+
+        print(f"\n{C}========== ANALYSIS REPORT =========={X}")
+
+        for label, value in results:
+            print(f"{B}{label:<22}:{X} {Y}{value}{X}")
+
+        maps_link = ""
+
+        if location:
+            lat, lon = location
+            maps_link = f"https://www.google.com/maps?q={lat},{lon}"
+
+            print(f"\n{R}[GPS LOCATION METADATA]{X}")
+            print(f"{G}Latitude : {lat}")
+            print(f"Longitude: {lon}")
+            print(f"Maps     : {maps_link}{X}")
+        else:
+            print(f"\n{Y}[+] GPS metadata not available.{X}")
+
+        # Export report
+        report_name = (
+            "CHETANx010_META-X_" +
+            os.path.splitext(filename)[0] + ".txt"
+        )
+
+        with open(report_name, "w", encoding="utf-8") as report:
+            report.write("CHETANx010 META-X FORENSIC REPORT\n")
+            report.write("Developer: CHETANx010\n")
+            report.write("=" * 55 + "\n")
+            report.write(f"Analysis Date: {datetime.now()}\n\n")
+
+            for label, value in results:
+                report.write(f"{label}: {value}\n")
+
+            if location:
+                report.write(f"\nGPS: {location}\n")
+                report.write(f"Maps: {maps_link}\n")
+
+        print(f"\n{G}[SUCCESS] Report exported: {report_name}{X}")
+
+    except Exception as e:
+        print(f"{R}[ERROR] {e}{X}")
+
+
+def main():
+    while True:
+        clear()
+        banner()
+
+        print(f"{G}[1] Analyze Single Image")
+        print("[2] Analyze Image Folder")
+        print("[3] Exit" + X)
+
+        choice = input(f"\n{Y}CHETANx010 >> {X}").strip()
+
+        if choice == "1":
+            path = input("\nImage full path: ").strip().strip('"')
+            analyze(path)
+            input("\nPress ENTER to continue...")
+
+        elif choice == "2":
+            folder = input("\nFolder full path: ").strip().strip('"')
+
+            if os.path.isdir(folder):
+                extensions = (".jpg", ".jpeg", ".png", ".webp", ".tiff")
+
+                files = [
+                    f for f in os.listdir(folder)
+                    if f.lower().endswith(extensions)
+                ]
+
+                if not files:
+                    print(f"{R}No supported images found.{X}")
+                else:
+                    for filename in files:
+                        analyze(os.path.join(folder, filename))
+
+            else:
+                print(f"{R}Invalid folder path.{X}")
+
+            input("\nPress ENTER to continue...")
+
+        elif choice == "3":
+            print(f"\n{R}CHETANx010 META-X SHUTDOWN.{X}")
+            break
+
+        else:
+            print(f"{R}Invalid option.{X}")
+            input("\nPress ENTER...")
+
+
+if __name__ == "__main__":
+    main()
